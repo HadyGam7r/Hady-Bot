@@ -8,7 +8,6 @@ const {
 const pino = require('pino');
 const qrcode = require('qrcode-terminal');
 const ffmpeg = require('fluent-ffmpeg');
-const sharp = require('sharp');
 const webp = require('node-webpmux');
 const fs = require('fs-extra');
 const path = require('path');
@@ -197,12 +196,21 @@ function runFfmpeg(commandBuilder, jobId) {
   });
 }
 
-async function imageToSticker(buffer) {
-  const webpBuf = await sharp(buffer)
-    .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .webp({ quality: 90 })
-    .toBuffer();
-  return await addStickerExif(webpBuf);
+async function imageToSticker(inputPath, outputPath, jobId = 'job') {
+  await runFfmpeg(
+    ffmpeg(inputPath)
+      .outputOptions([
+        '-vcodec', 'libwebp',
+        '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=white@0.0',
+        '-preset', 'default',
+        '-lossless', '0',
+        '-q:v', '80'
+      ])
+      .output(outputPath),
+    jobId
+  );
+  const raw = await fs.readFile(outputPath);
+  return await addStickerExif(raw);
 }
 
 async function videoToSticker(inputPath, outputPath, maxDuration = 7, jobId = 'job') {
@@ -425,7 +433,8 @@ async function handleCommand(sock, msg, remoteJid, sender, line) {
 
     if (cmd === '/ستيكر') {
       if (media.type === 'image') {
-        const stickerBuf = await imageToSticker(mediaBuf);
+        const outSticker = path.join(TEMP_DIR, `stk_${id}.webp`);
+        const stickerBuf = await imageToSticker(inputPath, outSticker, jobId);
         stats.stickersCount += 1;
         saveStats();
         await sock.sendMessage(remoteJid, { sticker: stickerBuf }, { quoted: msg });
